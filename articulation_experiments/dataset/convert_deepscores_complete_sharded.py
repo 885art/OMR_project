@@ -115,6 +115,7 @@ def build_conversion_fingerprint(
             "minimum_tenuto_bbox_height_pixels": (
                 MINIMUM_TENUTO_BBOX_HEIGHT_PIXELS
             ),
+            "minimum_stem_bbox_width_pixels": args.minimum_stem_bbox_width_pixels,
             "negative_ratio": args.negative_ratio,
             "negative_sampling_seed_base": NEGATIVE_SAMPLING_SEED_BASE,
             "png_compress_level": args.png_compress_level,
@@ -294,6 +295,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--tile-size", type=int, default=1024)
     parser.add_argument("--overlap", type=int, default=256)
     parser.add_argument("--minimum-intersection-ratio", type=float, default=0.6)
+    parser.add_argument(
+        "--minimum-stem-bbox-width-pixels",
+        type=float,
+        default=0.0,
+        help="Passed to the converter; 0 (default) keeps the original stem boxes",
+    )
     parser.add_argument("--negative-ratio", type=float, default=0.05)
     parser.add_argument("--png-compress-level", type=int, default=1)
     parser.add_argument("--max-shards-per-split", type=int)
@@ -309,6 +316,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.workers < 1:
         parser.error("--workers must be at least 1")
+    if args.minimum_stem_bbox_width_pixels < 0.0:
+        parser.error("--minimum-stem-bbox-width-pixels cannot be negative")
     return args
 
 
@@ -346,6 +355,8 @@ def build_converter_command(
         str(args.minimum_intersection_ratio),
         "--minimum-tenuto-bbox-height-pixels",
         str(MINIMUM_TENUTO_BBOX_HEIGHT_PIXELS),
+        "--minimum-stem-bbox-width-pixels",
+        str(args.minimum_stem_bbox_width_pixels),
         "--negative-ratio",
         str(args.negative_ratio),
         "--seed",

@@ -299,6 +299,27 @@ def expand_bbox_to_minimum_height(
     return BBox(bbox.x1, y1, bbox.x2, y2), True
 
 
+def expand_bbox_to_minimum_width(
+    bbox: BBox,
+    minimum_width: float,
+    image_width: float,
+) -> tuple[BBox, bool]:
+    """Expand a bbox horizontally around its center while keeping it in the image."""
+    if minimum_width <= 0.0 or bbox.width >= minimum_width:
+        return bbox, False
+    target_width = min(minimum_width, image_width)
+    center_x = (bbox.x1 + bbox.x2) / 2.0
+    x1 = center_x - target_width / 2.0
+    x2 = center_x + target_width / 2.0
+    if x1 < 0.0:
+        x2 -= x1
+        x1 = 0.0
+    if x2 > image_width:
+        x1 -= x2 - image_width
+        x2 = image_width
+    return BBox(x1, bbox.y1, x2, bbox.y2), True
+
+
 def build_target_annotations(
     image: dict[str, Any],
     annotations: dict[str, dict[str, Any]],
@@ -306,6 +327,7 @@ def build_target_annotations(
     counters: Counter[str],
     minimum_tenuto_bbox_height_pixels: float,
     excluded_annotation_ids: set[str] | None = None,
+    minimum_stem_bbox_width_pixels: float = 0.0,
 ) -> list[TargetAnnotation]:
     image_id = str(image["id"])
     image_region = BBox(0.0, 0.0, float(image["width"]), float(image["height"]))
@@ -362,6 +384,14 @@ def build_target_annotations(
                 clipped,
                 minimum_tenuto_bbox_height_pixels,
                 image_region.height,
+            )
+            if training_bbox_adjusted:
+                counters["training_bbox_adjusted"] += 1
+        elif class_item["normalized_semantic_class"] == "stem":
+            training_bbox, training_bbox_adjusted = expand_bbox_to_minimum_width(
+                clipped,
+                minimum_stem_bbox_width_pixels,
+                image_region.width,
             )
             if training_bbox_adjusted:
                 counters["training_bbox_adjusted"] += 1
@@ -480,6 +510,7 @@ def convert_split(
     require_full_bbox: bool,
     add_target_centered_windows: bool,
     manifest_detail: str,
+    minimum_stem_bbox_width_pixels: float = 0.0,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     print(f"LOADING {split}: {annotation_path}", flush=True)
     data = load_json(annotation_path)
@@ -557,6 +588,7 @@ def convert_split(
             counters,
             minimum_tenuto_bbox_height_pixels,
             excluded_annotation_ids,
+            minimum_stem_bbox_width_pixels,
         )
         if targets:
             images_with_targets.add(str(image["id"]))
@@ -913,6 +945,7 @@ def convert_split(
             "edge_policy": edge_policy,
             "minimum_intersection_ratio": minimum_intersection_ratio,
             "minimum_tenuto_bbox_height_pixels": minimum_tenuto_bbox_height_pixels,
+            "minimum_stem_bbox_width_pixels": minimum_stem_bbox_width_pixels,
             "assignment_rule": (
                 "complete bbox inside tile only"
                 if require_full_bbox
@@ -1203,6 +1236,15 @@ def parse_args() -> argparse.Namespace:
         default=8.0,
         help="Vertically expand thinner tenuto training boxes; use 0 to disable",
     )
+    parser.add_argument(
+        "--minimum-stem-bbox-width-pixels",
+        type=float,
+        default=0.0,
+        help=(
+            "Horizontally expand thinner stem training boxes around their center; "
+            "0 (default) keeps the original stem boxes"
+        ),
+    )
     parser.add_argument("--negative-ratio", type=float, default=0.25)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--png-compress-level", type=int, choices=range(0, 10), default=6)
@@ -1246,6 +1288,8 @@ def main() -> int:
         raise ValueError("minimum-intersection-ratio must be in [0, 1]")
     if args.minimum_tenuto_bbox_height_pixels < 0.0:
         raise ValueError("minimum-tenuto-bbox-height-pixels cannot be negative")
+    if args.minimum_stem_bbox_width_pixels < 0.0:
+        raise ValueError("minimum-stem-bbox-width-pixels cannot be negative")
     if args.negative_ratio < 0:
         raise ValueError("negative-ratio cannot be negative")
     if args.max_images_per_split is not None and args.max_images_per_split <= 0:
@@ -1281,6 +1325,7 @@ def main() -> int:
             edge_policy=args.edge_policy,
             minimum_intersection_ratio=args.minimum_intersection_ratio,
             minimum_tenuto_bbox_height_pixels=args.minimum_tenuto_bbox_height_pixels,
+            minimum_stem_bbox_width_pixels=args.minimum_stem_bbox_width_pixels,
             negative_ratio=args.negative_ratio,
             seed=args.seed + split_index,
             png_compress_level=args.png_compress_level,
@@ -1317,9 +1362,12 @@ def main() -> int:
             "minimum_tenuto_bbox_height_pixels": (
                 args.minimum_tenuto_bbox_height_pixels
             ),
+            "minimum_stem_bbox_width_pixels": args.minimum_stem_bbox_width_pixels,
             "bbox_policy": (
                 "preserve raw source bbox; vertically expand tenuto training bbox "
-                "around its center to the configured minimum height"
+                "around its center to the configured minimum height; horizontally "
+                "expand stem training bbox around its center to the configured "
+                "minimum width (0 disables)"
             ),
             "negative_ratio": args.negative_ratio,
             "seed": args.seed,
