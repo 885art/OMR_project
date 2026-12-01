@@ -326,3 +326,44 @@ $WORK_ROOT/runs/_console_logs/$RUN_NAME.log
 模型選擇。因此這 26 個 shards 已不是 untouched test，不能把結果稱作正式
 DeepScores test performance。若未來要發表正式 test 指標，需從官方 train 另做
 固定 validation split，官方 test 只在最後評估一次；本輪伺服器訓練暫不改 split。
+
+## 8. stem 最小寬度版資料集（`feature/stem-min-width`）
+
+原因：YOLOv9 訓練增強的 `box_candidates` 會丟掉寬或高 ≤2 px 的框，DeepScores
+stem 多半只有 1 px 寬，本機量到約 80% 的 stem 標註在訓練時被丟掉。這一節只改
+stem（class 41）；ledgerLine 和其他類別不變。
+
+只重寫 labels，tile 圖片以連結沿用既有資料集（不重切 179 GB，原資料集只讀）。
+原資料集不能刪除或搬移，否則新資料集的圖片連結會失效。中斷後重跑同一命令會
+從未完成的 chunk 繼續。
+
+```bash
+source "$HOME/all136_env.sh"
+# smoke 資料集
+"$PYTHON" articulation_experiments/dataset/relabel_stem_min_width.py \
+  --source-dataset "$ALL136_SMOKE_DATASET" \
+  --output-dataset "${ALL136_SMOKE_DATASET}_stem4" --workers 2
+# 正式資料集
+"$PYTHON" articulation_experiments/dataset/relabel_stem_min_width.py \
+  --source-dataset "$ALL136_DATASET" \
+  --output-dataset "${ALL136_DATASET}_stem4" --workers 8
+```
+
+先在伺服器跑 smoke，成功後才開始正式訓練：
+
+```bash
+export ALL136_SMOKE_DATASET="${ALL136_SMOKE_DATASET}_stem4"
+export ALL136_DATASET="${ALL136_DATASET}_stem4"
+export INIT_WEIGHTS=/path/to/complete_all136_best.pt
+export RUN_NAME=yolov9_e_complete_all136_stem4
+export OMR_NONFINITE_LOSS_DIR="$WORK_ROOT/runs/${RUN_NAME}_nonfinite_batches"
+bash server/train_yolov9_all136.sh smoke
+bash server/train_yolov9_all136.sh pilot_1epoch
+```
+
+`OMR_NONFINITE_LOSS_DIR` 是選用的診斷：每個 epoch 第一次出現 non-finite
+training loss 的 batch，會把圖片路徑、增強後 targets 與 uint8 圖片存到該資料夾
+（每個最多約數十 MB，最多 20 個）。不設定就不啟用。
+
+驗證集的 stem 也被撐寬，所以 mAP 不能直接和舊 run 比；stem 要用不受框寬影響
+的配對另外評估，其他類別再比較 mAP。

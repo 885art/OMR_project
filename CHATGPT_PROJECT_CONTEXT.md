@@ -1,6 +1,6 @@
 # ChatGPT / Codex project context: piano OMR
 
-Last updated: 2026-11-26 (Asia/Taipei)
+Last updated: 2026-12-01 (Asia/Taipei)
 
 This is the canonical handoff document for a new ChatGPT/Codex session. Read it
 before proposing server training or modifying the OMR pipeline. Update it in the
@@ -435,7 +435,9 @@ for private server values.
   improved monotonically), validation losses are logged as 0, 472
   duplicate-label warnings removed 1,038 labels, `tuplet2`, `tuplet9`, and
   `clefUnpitchedPercussion` score 0, and `stem`/`ledgerLine` recall remains
-  low. The checkpoint and analysis are local only (outside Git).
+  low. The checkpoint and analysis are local only (outside Git). The low stem
+  recall is now explained by upstream augmentation dropping ≤2 px boxes; see
+  the 2026-12-01 change-log entry.
 - A later 20-epoch Complete all136 run finished on the server, but its results
   have not been downloaded or evaluated. Do not cite it or assume it is better
   than the 8-epoch checkpoint until the two are compared on the same validation
@@ -583,6 +585,42 @@ The user can paste this:
 > Update `CHATGPT_PROJECT_CONTEXT.md` with every material decision or result.
 
 ## 14. Change log
+
+- 2026-12-01 (branch `feature/stem-min-width`): Found why `stem` recall is low.
+  Upstream YOLOv9 `random_perspective` runs on every augmented training sample
+  (also with `mosaic: 0.0`) and its `box_candidates` filter drops any box whose
+  augmented width or height is ≤2 px. DeepScores stem boxes are mostly 1 px
+  wide. Measured with the Complete fine-tune hyp on 300 Dense training tiles:
+  79.7% of stem labels and 18.3% of ledgerLine labels never reach the loss;
+  widening stems to ≥4 px reduces the stem drop to 1.6%, in line with other
+  classes. Validation is not augmented, so those GT stems still count as
+  misses. A local single-seed Dense experiment (2,000 train/500 val tiles,
+  4 epochs from the 8-epoch Complete `best.pt`, RTX 4090 batch 2, results in
+  `C:\OMR_work\experiments\thin_box_ab_20261130`) raised width-independent stem
+  recall at confidence 0.25 from 0.137 to 0.761. Also widening ledgerLine to
+  4 px raised its DeepScores recall but produced many staff-line false
+  positives on a BPSD page, so ledgerLine is intentionally unchanged. Mean
+  mAP@0.5:0.95 of the other 96 classes moved from 0.9256 to 0.9204 (one seed;
+  noise not ruled out). Added `--minimum-stem-bbox-width-pixels` (default 0,
+  output verified identical to the previous converter) to both Complete
+  converters, and `relabel_stem_min_width.py`, which builds a new sharded
+  dataset by rewriting only labels and linking each chunk's `images` to the
+  existing dataset (no 179 GB re-cut; source is read only; per-chunk resume).
+  On a local four-shard Complete micro set it matched a full 4 px re-conversion
+  except 12 of 5,078 stems at tile edges (≤1.5 px). Added an opt-in
+  `OMR_NONFINITE_LOSS_DIR` probe to `yolov9_compat_launcher.py` that saves the
+  first batch per epoch whose running training loss becomes non-finite (paths,
+  post-augmentation targets, uint8 images). The Complete `train/box_loss = inf`
+  cause is still undiagnosed: reading the CIoU/assigner code found no
+  unguarded division, cls/dfl stay finite, and one inf batch makes the whole
+  epoch mean inf; AMP's GradScaler skips steps with non-finite gradients.
+  Verified: 74 unit tests (including new stem tests), YOLOv9 dataloader on the
+  relabeled micro set, and a one-epoch RTX 4090 training through the launcher
+  with the probe enabled. Not yet done: server relabel, server smoke, and any
+  Complete training on the relabeled data. Because validation stems are also
+  widened, the new run's mAP is not directly comparable with 0.90012; compare
+  stems with the width-independent evaluation instead. The first two commits
+  on this branch did not update this document; this entry covers them.
 
 - 2026-11-26: Committed four full-page inference export tools used for the
   243-page BPSD pre-annotation packages: HTML gallery, YOLO label export,

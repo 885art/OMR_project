@@ -16,6 +16,7 @@ def converter_args(**overrides):
         "tile_size": 1024,
         "overlap": 256,
         "minimum_intersection_ratio": 0.6,
+        "minimum_stem_bbox_width_pixels": 0.0,
         "negative_ratio": 0.05,
         "png_compress_level": 1,
         "max_shards_per_split": 1,
@@ -42,6 +43,11 @@ class CompleteShardedResumeTest(unittest.TestCase):
                 converter_args(overlap=128), mapping, converter
             )
             self.assertNotEqual(original, changed_parameter)
+
+            changed_stem_width = build_conversion_fingerprint(
+                converter_args(minimum_stem_bbox_width_pixels=4.0), mapping, converter
+            )
+            self.assertNotEqual(original, changed_stem_width)
 
             parallel_workers = build_conversion_fingerprint(
                 converter_args(workers=8), mapping, converter
